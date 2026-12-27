@@ -6,17 +6,16 @@ const linux = "[targets.linux]";
 const guest = "[targets.gaut-os]";
 const child = "[targets.child]";
 const malformed = "invalid project entry: ";
-const invalid_toolchain = "expected the official Gaut 0.6.0 compiler at ";
+const invalid_toolchain = "expected Gaut 0.6.0 at ";
 const arrow = "  -> ";
-const dot = ".";
 const parent = "..";
 const bundle_error = "bundle requires macOS: ";
-const blocked = "path escapes the workspace or uses a symlink: ";
+const no_check = "test input without # mut test in ";
+const blocked = "path escapes root or uses a symlink: ";
 
-fn compiler() {
+fn compiler(path) {
   memory value 32;
   memory hex 65;
-  let path = os.compiler();
   if eq(os.executable(path), 0) { drop io.fail(invalid_toolchain, path); }
   drop io.hash_file(path, value);
   if eq(io.equal(io.hex(value, hex), os.expected()), 0) { drop io.fail(invalid_toolchain, path); }
@@ -27,23 +26,16 @@ fn compiler() {
 # collapsing '..' must agree with the compiler's own file opens.
 fn resolve(out, base, value) {
   memory path 1024;
-  memory prefix 1024;
   if bitor(eq(load8(value), 47), eq(load8(value), 0)) { drop io.fail(blocked, value); }
-  if load8(base) { base = io.join(prefix, base, io.slash); }
-  let rest = io.join(path, base, value);
+  let rest = io.child(path, base, value);
   let size = 0;
   while load8(rest) {
     let name = rest;
     rest = io.split(name, 47);
-    if eq(bitor(eq(load8(name), 0), io.equal(name, dot)), 0) {
+    if eq(bitor(eq(load8(name), 0), io.equal(name, io.dot)), 0) {
       if io.equal(name, parent) {
         if eq(size, 0) { drop io.fail(blocked, value); }
-        let more = 1;
-        while bitand(lt(0, size), more) {
-          if eq(load8(add(out, sub(size, 1))), 47) { more = 0; }
-          else { size = sub(size, 1); }
-        }
-        if size { size = sub(size, 1); }
+        size = io.up(out);
       } else {
         if size { store8(47, add(out, size)); size = add(size, 1); }
         let n = sys.length(name);
@@ -53,7 +45,7 @@ fn resolve(out, base, value) {
       }
     }
   }
-  if eq(size, 0) { drop io.fail(blocked, value); }
+  if eq(size, 0) { store8(46, out); size = 1; }
   store8(0, add(out, size));
   return out;
 }
@@ -65,8 +57,7 @@ fn mix(state, digest) {
 fn add_file(state, path, show) {
   memory digest 32;
   if show { drop io.print(1, arrow); drop io.line(1, path); }
-  drop sha256.digest(path, sys.length(path), digest);
-  drop mix(state, digest);
+  drop mix_text(state, path);
   drop io.hash_file(path, digest);
   return mix(state, digest);
 }
@@ -83,40 +74,117 @@ fn selected(section) {
   }
   return active;
 }
-fn scan(p, show) {
+fn mix_text(state, text) {
+  memory hash 32;
+  drop sha256.digest(text, sys.length(text), hash);
+  return mix(state, hash);
+}
+
+# A selector denotes a file or a directory boundary. Record every hit so
+# one miss in a multi-path invocation fails before any child starts.
+fn match(p, query, count, path) {
+  let i = 0;
+  while lt(i, count) {
+    let q = add(query, mul(i, 1024));
+    let n = sys.length(q);
+    let yes = io.equal(q, io.dot);
+    if eq(lt(sys.length(path), n), 0) {
+      if io.same(q, path, n) {
+        let end = load8(add(path, n));
+        yes = bitor(yes, bitor(eq(end, 0), eq(end, 47)));
+      }
+    }
+    if yes {
+      store64(1, add(q, 984));
+      store64(1, add(p, config.selected));
+    }
+    i = add(i, 1);
+  }
+  return 0;
+}
+
+# Locate a pinned compiler in the nearest enclosing distribution, up to cwd.
+fn locate(p) {
+  memory base 1024;
+  let path = add(p, config.compiler);
+  drop io.join(base, config.folder(p), io.empty);
+  let searching = 1;
+  while searching {
+    drop io.child(path, base, os.compiler());
+    if bitor(os.kind(path), eq(load8(base), 0)) { searching = 0; }
+    else { drop io.up(base); }
+  }
+  return compiler(path);
+}
+# Query mode only looks up paths. A selected program is read again with
+# count zero, when its active build and test inputs are fingerprinted.
+fn scan(p, query, count, show, testing) {
   memory path 1024;
-  memory text 16385;
-  let base = load64(add(p, config.dir));
+  let base = config.folder(p);
   let state = add(p, config.digest);
+  let test_state = add(p, config.test_digest);
+  let rest = add(p, config.text);
+  store64(0, add(p, config.check));
+  store64(0, add(p, config.executable));
+  store64(0, add(p, config.extras));
   drop resolve(path, base, manifest);
-  if show { drop io.print(1, arrow); drop io.line(1, path); }
-  let n = io.read_text(path, text);
-  drop sha256.digest(text, n, state);
+  if eq(io.regular(path), 0) { drop io.fail(io.bad_file, path); }
+  if show { drop io.line(1, base); drop io.print(1, arrow); drop io.line(1, path); }
+  drop match(p, query, count, path);
+  drop io.read_text(path, rest);
+  drop sha256.digest(path, sys.length(path), state);
+  drop mix_text(state, os.expected());
   let active = 2;
-  let rest = text;
   while load8(rest) {
     let row = rest;
     rest = io.next(row);
     row = io.trim(row);
-    if bitand(lt(0, load8(row)), eq(eq(load8(row), 35), 0)) {
-      if eq(load8(row), 91) { active = selected(row); }
-      else {
-        let value = io.trim(io.split(row, 61));
-        if bitor(eq(active, 2), bitor(eq(load8(value), 0), eq(load8(io.trim(row)), 0))) {
-          drop io.fail(malformed, row);
+    if eq(load8(row), 35) {
+      if eq(lt(sys.length(row), config.tag.size), 0) {
+        if io.same(row, config.tag, config.tag.size) {
+          drop config.option(p, io.trim(add(row, config.tag.size)));
         }
-        if active { drop add_file(state, resolve(path, base, value), show); }
+      }
+    } else {
+      if load8(row) {
+        if eq(load8(row), 91) {
+          active = selected(row);
+          if active { drop mix_text(state, row); }
+        }
+        else {
+          let value = io.trim(io.split(row, 61));
+          row = io.trim(row);
+          if bitor(eq(active, 2), bitor(eq(load8(value), 0), eq(load8(row), 0))) {
+            drop io.fail(malformed, row);
+          }
+          if active {
+            drop resolve(path, base, value);
+            if count { drop match(p, query, count, path); }
+            else {
+              drop mix_text(state, row);
+              drop mix_text(state, value);
+              drop add_file(state, path, show);
+            }
+          }
+        }
       }
     }
   }
   if load64(add(p, config.executable)) {
-    if eq(os.mac(), 0) { drop io.fail(bundle_error, load64(p)); }
-    drop add_file(state, resolve(path, base, plist), show);
+    drop resolve(path, base, plist);
+    drop match(p, query, count, path);
+    if show { drop io.print(1, arrow); drop io.line(1, path); }
   }
+  drop sys.copy(test_state, state, 32);
+  let argument = load64(add(p, config.check));
+  if argument { drop mix_text(test_state, argument); }
   let i = 0;
   while lt(i, load64(add(p, config.extras))) {
+    if eq(argument, 0) { drop io.fail(no_check, base); }
     let source = load64(add(add(p, config.extra_list), mul(i, 8)));
-    drop add_file(state, resolve(path, base, source), show);
+    drop resolve(path, base, source);
+    drop match(p, query, count, path);
+    if bitand(eq(count, 0), bitor(testing, show)) { drop add_file(test_state, path, show); }
     i = add(i, 1);
   }
   return state;

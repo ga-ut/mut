@@ -1,141 +1,44 @@
-const path = "gaut.workspace";
-const pin = "gaut 0.6.0";
-const project = "project";
-const needs = "needs";
-const test = "test";
-const input = "input";
-const bundle = "bundle";
-const pin_error = "expected 'gaut 0.6.0' at the start of ";
-const option_error = "malformed, duplicate or unknown directive: ";
-const name_error = "invalid or duplicate project: ";
-const missing = "unknown project: ";
-const limit = "too many projects or extra inputs: ";
-const no_projects = "no projects in ";
-const letters = "abcdefghijklmnopqrstuvwxyz0123456789";
-const uppercase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-const punctuation = "-_";
-# Up to 64 projects. Each 256-byte row contains borrowed strings from
-# the workspace buffer, a dependency bit mask, a SHA-256 and 20 inputs.
-const bytes = 16384;
+# A zero-filled row owns the manifest buffer for the lifetime of its options.
+const size = 18752;
 const dir = 8;
 const check = 16;
 const executable = 24;
-const dependencies = 32;
-const edges = 40;
-const extras = 48;
-const digest = 56;
-const extra_list = 96;
+const extras = 32;
+const digest = 40;
+const test_digest = 72;
+const selected = 104;
+const extra_list = 112;
+const key = 272;
+const compiler = 1296;
+const text = 2320;
+const tag = "# mut ";
+const test = "test";
+const input = "input";
+const bundle = "bundle";
+const error = "invalid or duplicate # mut option: ";
+const limit = "at most 20 test inputs: ";
 
-fn entry(table, i) { return add(table, mul(i, 256)); }
-fn bit(i) { return shl(1, i); }
-fn contains(list, byte) {
-  let found = 0;
-  while load8(list) {
-    if eq(load8(list), byte) { found = 1; }
-    list = add(list, 1);
-  }
-  return found;
-}
-fn identifier(id, mixed) {
-  let n = sys.length(id);
-  let ok = bitand(lt(0, n), lt(n, 33));
-  let i = 0;
-  while bitand(ok, lt(i, n)) {
-    let byte = load8(add(id, i));
-    ok = bitor(contains(letters, byte), bitand(mixed, contains(uppercase, byte)));
-    if i { ok = bitor(ok, contains(punctuation, byte)); }
-    i = add(i, 1);
-  }
-  return ok;
-}
-fn find(table, count, id) {
-  let i = 0;
-  let result = 0;
-  while lt(i, count) {
-    if io.equal(load64(entry(table, i)), id) { result = bit(i); }
-    i = add(i, 1);
-  }
-  return result;
-}
-fn lookup(table, count, id) {
-  let result = find(table, count, id);
-  if eq(result, 0) { drop io.fail(missing, id); }
-  return result;
-}
-fn resolve(table, count) {
-  let i = 0;
-  while lt(i, count) {
-    let p = entry(table, i);
-    let rest = load64(add(p, dependencies));
-    let mask = 0;
-    if rest {
-      while load8(rest) {
-        let id = rest;
-        rest = io.trim(io.split(id, 32));
-        let edge = lookup(table, count, id);
-        if bitand(mask, edge) { drop io.fail(option_error, id); }
-        mask = bitor(mask, edge);
-      }
-    }
-    store64(mask, add(p, edges));
-    i = add(i, 1);
-  }
-  return count;
-}
-fn option(p, key, value) {
-  let offset = 0;
-  if io.equal(key, test) { offset = check; }
-  if io.equal(key, needs) { offset = dependencies; }
-  if io.equal(key, bundle) {
-    if eq(identifier(value, 1), 0) { drop io.fail(option_error, key); }
-    offset = executable;
-  }
-  if io.equal(key, input) {
+fn entry(table, i) { return add(table, mul(i, size)); }
+fn folder(p) { return load64(add(p, dir)); }
+fn option(p, row) {
+  let value = io.trim(io.split(row, 32));
+  if eq(load8(value), 0) { drop io.fail(error, row); }
+  if io.equal(row, input) {
     let n = load64(add(p, extras));
-    if eq(n, 20) { drop io.fail(limit, key); }
+    if eq(n, 20) { drop io.fail(limit, row); }
     store64(value, add(add(p, extra_list), mul(n, 8)));
     store64(add(n, 1), add(p, extras));
   } else {
-    if eq(offset, 0) { drop io.fail(option_error, key); }
-    if load64(add(p, offset)) { drop io.fail(option_error, key); }
+    let offset = 0;
+    if io.equal(row, test) { offset = check; }
+    if io.equal(row, bundle) {
+      offset = executable;
+      if bitor(eq(load8(value), 46), lt(64, sys.length(value))) { drop io.fail(error, value); }
+      if eq(eq(io.leaf(value), value), 0) { drop io.fail(error, value); }
+    }
+    if eq(offset, 0) { drop io.fail(error, row); }
+    if load64(add(p, offset)) { drop io.fail(error, row); }
     store64(value, add(p, offset));
   }
   return 0;
-}
-fn parse(table, text) {
-  let i = 0;
-  while lt(i, bytes) { store64(0, add(table, i)); i = add(i, 8); }
-  let pinned = 0;
-  let count = 0;
-  let p = 0;
-  let rest = text;
-  while load8(rest) {
-    let row = rest;
-    rest = io.next(row);
-    row = io.trim(row);
-    if bitand(lt(0, load8(row)), eq(eq(load8(row), 35), 0)) {
-      if pinned {
-        let value = io.trim(io.split(row, 32));
-        if eq(load8(value), 0) { drop io.fail(option_error, row); }
-        if io.equal(row, project) {
-          if eq(count, 64) { drop io.fail(limit, row); }
-          let folder = io.trim(io.split(value, 32));
-          if bitor(eq(identifier(value, 0), 0), find(table, count, value)) { drop io.fail(name_error, value); }
-          if bitor(eq(load8(folder), 0), eq(load8(folder), 47)) { drop io.fail(io.path_error, folder); }
-          p = entry(table, count);
-          store64(value, p);
-          store64(folder, add(p, dir));
-          count = add(count, 1);
-        } else {
-          if eq(p, 0) { drop io.fail(option_error, row); }
-          drop option(p, row, value);
-        }
-      } else {
-        pinned = io.equal(row, pin);
-        if eq(pinned, 0) { drop io.fail(pin_error, path); }
-      }
-    }
-  }
-  if eq(count, 0) { drop io.fail(no_projects, path); }
-  return resolve(table, count);
 }

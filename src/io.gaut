@@ -1,16 +1,16 @@
+const dot = ".";
 const newline = "\n";
-const space = " ";
 const empty = "";
 const slash = "/";
 const root = ".gaut-work";
-const bin = ".gaut-work/bin/";
-const built = ".gaut-work/built/";
-const tested = ".gaut-work/tested/";
-const packages = ".gaut-work/packages/";
-const path_error = "invalid or oversized workspace path: ";
-const directory_error = "expected a real directory: ";
-const bad_file = "expected a regular file: ";
-const too_large = "invalid or oversized text: ";
+const bin = ".gaut-work/bin";
+const built = ".gaut-work/built";
+const tested = ".gaut-work/tested";
+const packages = ".gaut-work/packages";
+const path_error = "path too long: ";
+const directory_error = "expected directory: ";
+const bad_file = "expected regular file: ";
+const too_large = "invalid text: ";
 const digits = "0123456789abcdef";
 const capacity = 327680;
 
@@ -37,12 +37,16 @@ fn same(a, b, size) {
   }
   return ok;
 }
-fn equal(a, b) {
-  let n = sys.length(a);
-  let ok = eq(n, sys.length(b));
-  if ok { ok = same(a, b, n); }
-  return ok;
+fn compare(a, b) {
+  while bitand(lt(0, load8(a)), eq(load8(a), load8(b))) {
+    a = add(a, 1);
+    b = add(b, 1);
+  }
+  return sub(load8(a), load8(b));
 }
+fn equal(a, b) { return eq(compare(a, b), 0); }
+# Byte subtraction underflows only when a precedes b.
+fn before(a, b) { return lt(255, compare(a, b)); }
 # All destination paths have 1024 bytes. Limit also covers native staging suffixes.
 fn join(out, a, b) {
   let n = sys.length(a);
@@ -90,9 +94,6 @@ fn read_text(path, out) {
 }
 fn regular(path) { return eq(os.kind(path), 0x8000); }
 fn folder(path) {
-  memory copy 1024;
-  let n = sys.length(path);
-  if eq(load8(add(path, sub(n, 1))), 47) { store8(0, sys.copy(copy, path, sub(n, 1))); path = copy; }
   if eq(os.kind(path), 0) { drop os.mkdir(path); }
   if eq(eq(os.kind(path), 0x4000), 0) { drop fail(directory_error, path); }
   return 0;
@@ -120,4 +121,24 @@ fn hex(bytes, out) {
   }
   store8(0, add(out, 64));
   return out;
+}
+fn child(out, base, name) {
+  memory prefix 1024;
+  if equal(base, dot) { base = empty; }
+  if load8(base) { base = join(prefix, base, slash); }
+  return join(out, base, name);
+}
+fn leaf(path) {
+  let name = path;
+  while load8(path) {
+    if eq(load8(path), 47) { name = add(path, 1); }
+    path = add(path, 1);
+  }
+  return name;
+}
+fn up(path) {
+  let name = leaf(path);
+  if eq(name, path) { store8(0, path); }
+  else { store8(0, sub(name, 1)); }
+  return sys.length(path);
 }
