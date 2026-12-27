@@ -4,7 +4,38 @@ Build several [Gaut 0.6](https://github.com/ga-ut/lang/releases/tag/v0.6.0) prog
 
 Put ordinary `gaut.project` programs together. Run `mut` to see what needs doing. The active source bindings in each manifest tell mut which programs share a file. There is no project registry, build graph to maintain, daemon or Git requirement. The CLI is written in Gaut.
 
-## Try the example on Apple Silicon
+## Install mut 0.2.0
+
+The [release](https://github.com/ga-ut/mut/releases/tag/v0.2.0) includes native binaries for Apple Silicon and Linux ARM64. Each archive contains `mut` and the two MIT license notices. To install in the current project's `work/` directory, run this from its root. The command replaces `work/mut` after verifying the archive.
+
+```sh
+(
+set -eu
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) platform=macos-arm64; sha=4473531280c35534e86cf0bb50e0c5c91cfd52e9ff79cd6b1fc9d4c754a1ed4e ;;
+  Linux-aarch64) platform=linux-arm64; sha=97e659d454a877c0f40866540285b6717af7f417f23b0de89864a66a0256e196 ;;
+  *) echo "Requires macOS or Linux on ARM64" >&2; exit 1 ;;
+esac
+mkdir -p work
+tmp=$(mktemp -d work/install.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+name="mut-0.2.0-$platform"
+curl -fsSL "https://github.com/ga-ut/mut/releases/download/v0.2.0/$name.tar.gz" -o "$tmp/mut.tar.gz"
+printf '%s  %s\n' "$sha" "$tmp/mut.tar.gz" > "$tmp/SHA256SUMS"
+if command -v sha256sum >/dev/null; then
+  sha256sum -c "$tmp/SHA256SUMS"
+else
+  shasum -a 256 -c "$tmp/SHA256SUMS"
+fi
+tar -xzf "$tmp/mut.tar.gz" -C "$tmp"
+"$tmp/$name/mut" --version
+mv -f "$tmp/$name/mut" work/mut
+)
+```
+
+Building programs requires [Gaut v0.6.0](https://github.com/ga-ut/lang/releases/tag/v0.6.0) under `.toolchain/gaut-0.6.0`. Run `./work/mut version` from the project root to check the compiler. The macOS binary has an ad hoc signature. It is not notarized.
+
+## Build from source and try the example on Apple Silicon
 
 From the repository root, fetch the pinned compiler and its source modules. This is the only step that needs a network connection. The CLI uses no shell scripts, Git history or package registry at runtime.
 
@@ -89,7 +120,7 @@ Move `test`, `input` and `bundle` lines to the matching manifest with the `# mut
 
 Mut fingerprints the selected module names, order, paths, contents and pinned compiler identity. Build and test receipts also verify the actual executable. Test arguments and extra files affect only tests. Info.plist is read when packaging. A failed test stays pending without forcing a successful build to run again. Use one writer per output tree. Tests and programs run with your permissions.
 
-Limits include 64 programs and 64 selectors, a 1 MiB directory queue, 16 KiB manifests and Info.plist, 960-byte combined paths, 320 KiB per hashed file, 99-byte tar member names and 254 forwarded arguments. Paths must stay inside the working directory without symlink components. Gaut compiler limits also apply. macOS arm64 is runtime-tested. The Linux arm64 CLI is cross-built only.
+Limits include 64 programs and 64 selectors, a 1 MiB directory queue, 16 KiB manifests and Info.plist, 960-byte combined paths, 320 KiB per hashed file, 99-byte tar member names and 254 forwarded arguments. Paths must stay inside the working directory without symlink components. Gaut compiler limits also apply. The integration suite runs on macOS arm64. The Linux arm64 build was smoke-tested under QEMU with the three example programs.
 
 ## Development
 
