@@ -1,0 +1,147 @@
+const cycle = "cyclic project dependency involving ";
+const needs_label = "  needs ";
+const compiler_flag = "build";
+const building = "build ";
+const testing = "test ";
+const skip = "no test configured: ";
+const no_args = "-";
+const changed = "inputs changed during execution: ";
+const failed = "command failed: ";
+const stamp_size = 64;
+
+fn item(order, i) { return add(order, mul(8, i)); }
+fn index(order, i) { return load64(item(order, i)); }
+fn required(p) { return load64(add(p, config.edges)); }
+fn included(mask, i) { return lt(0, bitand(mask, config.bit(i))); }
+
+# Kahn traversal with a stable tie break. Walk backwards to form the
+# prerequisite closure for a single named project.
+fn schedule(table, count, order, selected) {
+  let done = 0;
+  let n = 0;
+  while lt(n, count) {
+    let before = n;
+    let offender = 0;
+    let i = 0;
+    while lt(i, count) {
+      if eq(included(done, i), 0) {
+        let p = config.entry(table, i);
+        let edges = required(p);
+        if eq(bitand(done, edges), edges) {
+          store64(i, item(order, n));
+          done = bitor(done, config.bit(i));
+          n = add(n, 1);
+        } else { offender = load64(p); }
+      }
+      i = add(i, 1);
+    }
+    if eq(before, n) { drop io.fail(cycle, offender); }
+  }
+  if selected {
+    while n {
+      n = sub(n, 1);
+      let id = index(order, n);
+      if included(selected, id) { selected = bitor(selected, required(config.entry(table, id))); }
+    }
+  } else { selected = done; }
+  return selected;
+}
+
+fn mix_text(state, text) {
+  memory hash 32;
+  if eq(text, 0) { text = io.empty; }
+  drop sha256.digest(text, sys.length(text), hash);
+  return inputs.mix(state, hash);
+}
+
+fn fingerprint(table, count, p, show) {
+  if show { drop io.line(1, load64(p)); }
+  let state = inputs.scan(p, show);
+  drop mix_text(state, os.expected());
+  drop mix_text(state, load64(p));
+  drop mix_text(state, load64(add(p, config.dir)));
+  drop mix_text(state, load64(add(p, config.check)));
+  drop mix_text(state, load64(add(p, config.executable)));
+  let i = 0;
+  while lt(i, count) {
+    if included(required(p), i) {
+      let dep = config.entry(table, i);
+      if show { drop io.print(1, needs_label); drop io.line(1, load64(dep)); }
+      drop inputs.mix(state, add(dep, config.digest));
+    }
+    i = add(i, 1);
+  }
+  return state;
+}
+
+fn matches(prefix, p, binary) {
+  memory path 1024;
+  memory saved 65;
+  memory actual 32;
+  drop io.join(path, prefix, load64(p));
+  let match = bitand(io.regular(binary), io.regular(path));
+  if match { match = os.executable(binary); }
+  if match { match = eq(files.cached(path, saved, stamp_size), stamp_size); }
+  if match { match = io.same(saved, add(p, config.digest), 32); }
+  if match {
+    drop io.hash_file(binary, actual);
+    match = io.same(actual, add(saved, 32), 32);
+  }
+  return match;
+}
+
+# A failed retry must never leave an earlier green result for this step.
+fn invalidate(prefix, p) {
+  memory path 1024;
+  drop io.join(path, prefix, load64(p));
+  if os.kind(path) {
+    if platform.remove(path) { drop io.fail(io.bad_file, path); }
+  }
+  return 0;
+}
+
+fn record(prefix, p, binary) {
+  memory path 1024;
+  memory stamp 64;
+  drop sys.copy(stamp, add(p, config.digest), 32);
+  drop io.hash_file(binary, add(stamp, 32));
+  return files.publish(io.join(path, prefix, load64(p)), stamp, stamp_size, 384, 0);
+}
+
+fn stage(label, id) {
+  drop io.print(2, label);
+  return io.line(2, id);
+}
+fn execute(argv) {
+  let code = platform.execute(load64(argv), argv);
+  if code {
+    drop stage(failed, load64(argv));
+    host.exit(code);
+  }
+  return 0;
+}
+fn compile(p, binary) {
+  memory args 40;
+  drop invalidate(io.built, p);
+  drop stage(building, load64(p));
+  store64(os.compiler(), args);
+  store64(compiler_flag, add(args, 8));
+  store64(load64(add(p, config.dir)), add(args, 16));
+  store64(binary, add(args, 24));
+  store64(0, add(args, 32));
+  return execute(args);
+}
+fn verify(p, binary) {
+  memory args 24;
+  let argument = load64(add(p, config.check));
+  if argument {
+    drop invalidate(io.tested, p);
+    drop stage(testing, load64(p));
+    store64(binary, args);
+    if io.equal(argument, no_args) { argument = 0; }
+    store64(argument, add(args, 8));
+    store64(0, add(args, 16));
+    drop execute(args);
+  } else { drop stage(skip, load64(p)); }
+  return 0;
+}

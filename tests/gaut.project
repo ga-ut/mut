@@ -1,0 +1,11 @@
+[modules]
+span = ../.toolchain/gaut-0.6.0/gaut/compiler/span.gaut
+sys = ../.toolchain/gaut-0.6.0/gaut/native/sys.gaut
+files = ../.toolchain/gaut-0.6.0/gaut/native/files.gaut
+sha256 = ../.toolchain/gaut-0.6.0/gaut/native/sha256.gaut
+io = ../src/io.gaut
+os = ../src/platform.gaut
+[targets.macos]
+platform = ../.toolchain/gaut-0.6.0/gaut/adapters/macos/native.gaut
+process = ../.toolchain/gaut-0.6.0/gaut/adapters/macos/process.gaut
+app = main.gaut

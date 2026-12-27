@@ -1,0 +1,123 @@
+const manifest = "gaut.project";
+const plist = "Info.plist";
+const modules = "[modules]";
+const macos = "[targets.macos]";
+const linux = "[targets.linux]";
+const guest = "[targets.gaut-os]";
+const child = "[targets.child]";
+const malformed = "invalid project entry: ";
+const invalid_toolchain = "expected the official Gaut 0.6.0 compiler at ";
+const arrow = "  -> ";
+const dot = ".";
+const parent = "..";
+const bundle_error = "bundle requires macOS: ";
+const blocked = "path escapes the workspace or uses a symlink: ";
+
+fn compiler() {
+  memory value 32;
+  memory hex 65;
+  let path = os.compiler();
+  if eq(os.executable(path), 0) { drop io.fail(invalid_toolchain, path); }
+  drop io.hash_file(path, value);
+  if eq(io.equal(io.hex(value, hex), os.expected()), 0) { drop io.fail(invalid_toolchain, path); }
+  return path;
+}
+
+# Resolve manifest paths lexically. No symbolic directory components:
+# collapsing '..' must agree with the compiler's own file opens.
+fn resolve(out, base, value) {
+  memory path 1024;
+  memory prefix 1024;
+  if bitor(eq(load8(value), 47), eq(load8(value), 0)) { drop io.fail(blocked, value); }
+  if load8(base) { base = io.join(prefix, base, io.slash); }
+  let rest = io.join(path, base, value);
+  let size = 0;
+  while load8(rest) {
+    let name = rest;
+    rest = io.split(name, 47);
+    if eq(bitor(eq(load8(name), 0), io.equal(name, dot)), 0) {
+      if io.equal(name, parent) {
+        if eq(size, 0) { drop io.fail(blocked, value); }
+        let more = 1;
+        while bitand(lt(0, size), more) {
+          if eq(load8(add(out, sub(size, 1))), 47) { more = 0; }
+          else { size = sub(size, 1); }
+        }
+        if size { size = sub(size, 1); }
+      } else {
+        if size { store8(47, add(out, size)); size = add(size, 1); }
+        let n = sys.length(name);
+        store8(0, sys.copy(add(out, size), name, n));
+        size = add(size, n);
+        if eq(os.kind(out), 0xa000) { drop io.fail(blocked, out); }
+      }
+    }
+  }
+  if eq(size, 0) { drop io.fail(blocked, value); }
+  store8(0, add(out, size));
+  return out;
+}
+fn mix(state, digest) {
+  memory pair 64;
+  drop sys.copy(sys.copy(pair, state, 32), digest, 32);
+  return sha256.digest(pair, 64, state);
+}
+fn add_file(state, path, show) {
+  memory digest 32;
+  if show { drop io.print(1, arrow); drop io.line(1, path); }
+  drop sha256.digest(path, sys.length(path), digest);
+  drop mix(state, digest);
+  drop io.hash_file(path, digest);
+  return mix(state, digest);
+}
+fn selected(section) {
+  let active = io.equal(section, modules);
+  if io.equal(section, macos) { active = os.mac(); }
+  else {
+    if io.equal(section, linux) { active = eq(os.mac(), 0); }
+    else {
+      if eq(bitor(active, bitor(io.equal(section, guest), io.equal(section, child))), 0) {
+        drop io.fail(malformed, section);
+      }
+    }
+  }
+  return active;
+}
+fn scan(p, show) {
+  memory path 1024;
+  memory text 16385;
+  let base = load64(add(p, config.dir));
+  let state = add(p, config.digest);
+  drop resolve(path, base, manifest);
+  if show { drop io.print(1, arrow); drop io.line(1, path); }
+  let n = io.read_text(path, text);
+  drop sha256.digest(text, n, state);
+  let active = 2;
+  let rest = text;
+  while load8(rest) {
+    let row = rest;
+    rest = io.next(row);
+    row = io.trim(row);
+    if bitand(lt(0, load8(row)), eq(eq(load8(row), 35), 0)) {
+      if eq(load8(row), 91) { active = selected(row); }
+      else {
+        let value = io.trim(io.split(row, 61));
+        if bitor(eq(active, 2), bitor(eq(load8(value), 0), eq(load8(io.trim(row)), 0))) {
+          drop io.fail(malformed, row);
+        }
+        if active { drop add_file(state, resolve(path, base, value), show); }
+      }
+    }
+  }
+  if load64(add(p, config.executable)) {
+    if eq(os.mac(), 0) { drop io.fail(bundle_error, load64(p)); }
+    drop add_file(state, resolve(path, base, plist), show);
+  }
+  let i = 0;
+  while lt(i, load64(add(p, config.extras))) {
+    let source = load64(add(add(p, config.extra_list), mul(i, 8)));
+    drop add_file(state, resolve(path, base, source), show);
+    i = add(i, 1);
+  }
+  return state;
+}

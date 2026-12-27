@@ -1,0 +1,120 @@
+const help = "usage: mut build|test [PROJECT|--affected]\n       mut run PROJECT [ARG ...]\n       mut graph|affected|package [PROJECT]\n       mut version\n";
+const version = "mut 0.1.0";
+const toolchain = "Gaut 0.6.0 verified";
+const build = "build";
+const test = "test";
+const run = "run";
+const graph = "graph";
+const affected = "affected";
+const package = "package";
+const only = "--affected";
+const show_version = "version";
+const version_flag = "--version";
+const help_flag = "--help";
+
+fn usage() {
+  drop io.print(2, help);
+  host.exit(2);
+  return 0;
+}
+fn launch(binary, argc) {
+  memory args 2048;
+  if lt(257, argc) { drop usage(); }
+  store64(binary, args);
+  let i = 3;
+  while lt(i, argc) {
+    store64(sys.arg(i), add(args, mul(sub(i, 2), 8)));
+    i = add(i, 1);
+  }
+  store64(0, add(args, mul(sub(argc, 2), 8)));
+  return platform.execute(binary, args);
+}
+
+fn main() {
+  memory table config.bytes;
+  memory text 16385;
+  memory order 512;
+  memory binary 1024;
+  memory snapshot 32;
+  let argc = load64(host.startup());
+  if lt(argc, 2) { drop usage(); }
+  let command = sys.arg(1);
+  if io.equal(command, help_flag) { host.exit(io.print(1, help)); }
+  if io.equal(command, version_flag) { host.exit(io.line(1, version)); }
+  let info = io.equal(command, show_version);
+  let listing = io.equal(command, graph);
+  let changes = io.equal(command, affected);
+  let testing = io.equal(command, test);
+  let packing = io.equal(command, package);
+  let starting = io.equal(command, run);
+  let building = io.equal(command, build);
+  let reading = bitor(info, bitor(listing, changes));
+  let writing = bitor(bitor(testing, packing), bitor(starting, building));
+  if eq(bitor(reading, writing), 0) { drop usage(); }
+  if starting { if bitor(lt(argc, 3), lt(257, argc)) { drop usage(); } }
+  else { if lt(3, argc) { drop usage(); } }
+  if info {
+    if eq(eq(argc, 2), 0) { drop usage(); }
+    drop inputs.compiler();
+    drop io.line(1, version);
+    host.exit(io.line(1, toolchain));
+  }
+  drop io.read_text(config.path, text);
+  let count = config.parse(table, text);
+  let filter = 0;
+  let target = 0;
+  if lt(2, argc) {
+    if io.equal(sys.arg(2), only) {
+      if eq(bitor(building, testing), 0) { drop usage(); }
+      filter = 1;
+    } else { target = config.lookup(table, count, sys.arg(2)); }
+  }
+  let selected = plan.schedule(table, count, order, target);
+  if eq(listing, 0) { drop inputs.compiler(); }
+  let dirty = 0;
+  let position = 0;
+  # Validate every selected input before launching the first child.
+  while lt(position, count) {
+    let i = plan.index(order, position);
+    if plan.included(selected, i) {
+      let p = config.entry(table, i);
+      drop plan.fingerprint(table, count, p, listing);
+      if bitor(changes, filter) {
+        drop io.join(binary, io.bin, load64(p));
+        let fresh = plan.matches(io.built, p, binary);
+        if bitand(testing, lt(0, load64(add(p, config.check)))) {
+          fresh = bitand(fresh, plan.matches(io.tested, p, binary));
+        }
+        if bitor(eq(fresh, 0), bitand(plan.required(p), dirty)) {
+          dirty = bitor(dirty, config.bit(i));
+          if changes { drop io.line(1, load64(p)); }
+        }
+      }
+    }
+    position = add(position, 1);
+  }
+  if eq(writing, 0) { host.exit(0); }
+  if filter { selected = dirty; }
+  if selected { drop io.prepare(); }
+  position = 0;
+  while lt(position, count) {
+    let index = plan.index(order, position);
+    if plan.included(selected, index) {
+      let task = config.entry(table, index);
+      drop io.join(binary, io.bin, load64(task));
+      drop sys.copy(snapshot, add(task, config.digest), 32);
+      drop plan.compile(task, binary);
+      if testing { drop plan.verify(task, binary); }
+      drop plan.fingerprint(table, count, task, 0);
+      if eq(io.same(snapshot, add(task, config.digest), 32), 0) { drop io.fail(plan.changed, load64(task)); }
+      drop plan.record(io.built, task, binary);
+      if testing { drop plan.record(io.tested, task, binary); }
+      if bitor(eq(target, 0), plan.included(target, index)) {
+        if packing { drop archive.write(task, binary); }
+        if starting { host.exit(launch(binary, argc)); }
+      }
+    }
+    position = add(position, 1);
+  }
+  return 0;
+}

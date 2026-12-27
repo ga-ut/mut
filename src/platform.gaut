@@ -1,0 +1,43 @@
+# Gaut 0.6 native profiles. Reject symbolic links for managed outputs.
+const mac_path = ".toolchain/gaut-0.6.0/dist/gaut";
+const linux_path = ".toolchain/gaut-0.6.0/dist/gaut-linux";
+const mac_sha = "88f14f6168e16160eb0e1367df973463859d3428db0955fbdc6a7d97a9f43a01";
+const linux_sha = "d3fd9d951e0ac0d832c763863fea60636693e43e12a84e8e92b8692dc8bb2936";
+
+fn mac() { return eq(platform.profile(), 4); }
+fn compiler() {
+  let path = linux_path;
+  if mac() { path = mac_path; }
+  return path;
+}
+fn expected() {
+  let value = linux_sha;
+  if mac() { value = mac_sha; }
+  return value;
+}
+fn kind(path) {
+  memory info 160;
+  let offset = 4;
+  let rc = 0;
+  if mac() { rc = sys.call(340, path, info, 0, 0, 0, 0); }
+  else {
+    offset = 16;
+    rc = sys.call(79, sub(0, 100), path, info, 256, 0, 0);
+  }
+  let mode = 0;
+  if eq(rc, 0) { mode = bitand(load32(add(info, offset)), 0xf000); }
+  return mode;
+}
+fn mkdir(path) {
+  let rc = 0;
+  if mac() { rc = sys.call(136, path, 448, 0, 0, 0, 0); }
+  else { rc = sys.call(34, sub(0, 100), path, 448, 0, 0, 0); }
+  return rc;
+}
+
+fn executable(path) {
+  let result = 0;
+  if mac() { result = sys.call(33, path, 1, 0, 0, 0, 0); }
+  else { result = sys.call(48, sub(0, 100), path, 1, 0, 0, 0); }
+  return eq(result, 0);
+}

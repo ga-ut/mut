@@ -1,0 +1,17 @@
+# Echo a user argument, keeping binary output free of build messages.
+const check = "check";
+const greeting = "independent\n";
+fn main() {
+  let argc = load64(host.startup());
+  if eq(argc, 1) { drop host.write(1, greeting, greeting.size); }
+  else {
+    let value = load64(add(load64(add(host.startup(), 8)), 8));
+    let n = 0;
+    while load8(add(value, n)) { n = add(n, 1); }
+    if eq(n, 5) {
+      if bitand(eq(load32(value), load32(check)), eq(load8(add(value, 4)), 107)) { host.exit(0); }
+    }
+    drop host.write(1, value, n);
+  }
+  return 0;
+}

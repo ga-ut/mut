@@ -1,0 +1,5 @@
+const greeting = "second\n";
+fn main() {
+  if eq(load64(host.startup()), 1) { drop host.write(1, greeting, greeting.size); }
+  return eq(eq(add(shared.answer(), 1), 43), 0);
+}

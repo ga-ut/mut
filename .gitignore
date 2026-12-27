@@ -1,0 +1,5 @@
+/.toolchain/
+/.gaut-work/
+/work/
+*.gaut-cache
+.DS_Store

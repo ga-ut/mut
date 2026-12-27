@@ -1,0 +1,123 @@
+const newline = "\n";
+const space = " ";
+const empty = "";
+const slash = "/";
+const root = ".gaut-work";
+const bin = ".gaut-work/bin/";
+const built = ".gaut-work/built/";
+const tested = ".gaut-work/tested/";
+const packages = ".gaut-work/packages/";
+const path_error = "invalid or oversized workspace path: ";
+const directory_error = "expected a real directory: ";
+const bad_file = "expected a regular file: ";
+const too_large = "invalid or oversized text: ";
+const digits = "0123456789abcdef";
+const capacity = 327680;
+
+fn print(fd, text) {
+  if sys.write(fd, text, sys.length(text)) { host.exit(1); }
+  return 0;
+}
+fn line(fd, text) {
+  drop print(fd, text);
+  return print(fd, newline);
+}
+fn fail(reason, what) {
+  drop print(2, reason);
+  drop line(2, what);
+  host.exit(2);
+  return 0;
+}
+fn same(a, b, size) {
+  let ok = 1;
+  let i = 0;
+  while bitand(ok, lt(i, size)) {
+    ok = eq(load8(add(a, i)), load8(add(b, i)));
+    i = add(i, 1);
+  }
+  return ok;
+}
+fn equal(a, b) {
+  let n = sys.length(a);
+  let ok = eq(n, sys.length(b));
+  if ok { ok = same(a, b, n); }
+  return ok;
+}
+# All destination paths have 1024 bytes. Limit also covers native staging suffixes.
+fn join(out, a, b) {
+  let n = sys.length(a);
+  let m = sys.length(b);
+  if lt(960, add(n, m)) { drop fail(path_error, b); }
+  drop sys.copy(sys.copy(out, a, n), b, add(m, 1));
+  return out;
+}
+fn is_space(c) { return bitor(eq(c, 32), eq(c, 9)); }
+fn trim(p) {
+  while is_space(load8(p)) { p = add(p, 1); }
+  let n = sys.length(p);
+  while n {
+    let last = add(p, sub(n, 1));
+    if is_space(load8(last)) { store8(0, last); n = sub(n, 1); }
+    else { n = 0; }
+  }
+  return p;
+}
+# Split once, preserving spaces inside values. Byte 32 accepts either kind of whitespace.
+fn split(p, delimiter) {
+  let searching = 1;
+  while bitand(searching, lt(0, load8(p))) {
+    let c = load8(p);
+    searching = eq(bitor(eq(c, delimiter), bitand(eq(delimiter, 32), eq(c, 9))), 0);
+    if eq(searching, 0) { store8(0, p); }
+    p = add(p, 1);
+  }
+  return p;
+}
+fn next(row) {
+  let rest = split(row, 10);
+  let n = sys.length(row);
+  if n {
+    let last = add(row, sub(n, 1));
+    if eq(load8(last), 13) { store8(0, last); }
+  }
+  return rest;
+}
+fn read_text(path, out) {
+  let n = files.read(path, out, 16384);
+  store8(0, add(out, n));
+  if eq(eq(sys.length(out), n), 0) { drop fail(too_large, path); }
+  return n;
+}
+fn regular(path) { return eq(os.kind(path), 0x8000); }
+fn folder(path) {
+  memory copy 1024;
+  let n = sys.length(path);
+  if eq(load8(add(path, sub(n, 1))), 47) { store8(0, sys.copy(copy, path, sub(n, 1))); path = copy; }
+  if eq(os.kind(path), 0) { drop os.mkdir(path); }
+  if eq(eq(os.kind(path), 0x4000), 0) { drop fail(directory_error, path); }
+  return 0;
+}
+fn prepare() {
+  drop folder(root);
+  drop folder(bin);
+  drop folder(built);
+  drop folder(tested);
+  return folder(packages);
+}
+fn hash_file(path, out) {
+  memory data capacity;
+  if eq(regular(path), 0) { drop fail(bad_file, path); }
+  let size = files.read(path, data, capacity);
+  return sha256.digest(data, size, out);
+}
+fn hex(bytes, out) {
+  let i = 0;
+  while lt(i, 32) {
+    let value = load8(add(bytes, i));
+    store8(load8(add(digits, shr(value, 4))), add(out, mul(i, 2)));
+    store8(load8(add(digits, bitand(value, 15))), add(out, add(mul(i, 2), 1)));
+    i = add(i, 1);
+  }
+  store8(0, add(out, 64));
+  return out;
+}

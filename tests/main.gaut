@@ -1,0 +1,163 @@
+# Run against the actual CLI in a fresh workspace under work/.
+const prefix = "work/test-";
+const fixture = "gaut.workspace";
+const cli = "../../work/mut";
+const capture = "stdout";
+const shared = "shared # = 1.gaut";
+const shared_source = "fn value() { return 7; }\n";
+const updated = "fn value() { return 7; }\n# edit\n";
+const top = "gaut 0.6.0\nproject consumer b\nneeds producer\ntest -\nproject producer a\ntest -\nproject solo c\ntest -\n";
+const consumer = "b/gaut.project";
+const producer = "a/gaut.project";
+const solo = "c/gaut.project";
+const binding = "[modules]\r\nshared = ../shared # = 1.gaut\r\napp = main.gaut\r\n[targets.linux]\r\nother = missing.gaut\r\n";
+const isolated = "[modules]\napp = main.gaut\n";
+const a = "a";
+const b = "b";
+const c = "c";
+const source_a = "a/main.gaut";
+const source_b = "b/main.gaut";
+const source_c = "c/main.gaut";
+const pass = "fn main() { return eq(eq(shared.value(), 7), 0); }\n";
+const alter = "fn main() { return eq(shared.value(), 8); }\n";
+const fail = "fn main() { return 17; }\n";
+const zero = "fn main() { return 0; }\n";
+const invalid = "not a program\n";
+const cycle = "gaut 0.6.0\nproject x a\nneeds y\nproject y b\nneeds x\n";
+const duplicate = "gaut 0.6.0\nproject x a\nproject x b\n";
+const unknown = "gaut 0.6.0\nproject x a\nneeds missing\n";
+const escape = "gaut 0.6.0\nproject x ../escape\n";
+const future = "gaut 0.7.0\nproject x a\n";
+const toolchain = ".toolchain";
+const release = ".toolchain/gaut-0.6.0";
+const dist = ".toolchain/gaut-0.6.0/dist";
+const all_names = "producer\nsolo\nconsumer\n";
+const pair = "producer\nconsumer\n";
+const one = "solo\n";
+const name = "solo";
+const absent = "absent";
+const command_build = "build";
+const command_test = "test";
+const command_run = "run";
+const command_package = "package";
+const command_affected = "affected";
+const command_version = "version";
+const flag = "--affected";
+const artifact = ".gaut-work/packages/solo.tar";
+const output = ".gaut-work/bin/solo";
+const built = ".gaut-work/bin/producer";
+const passed = "PASS workspace graph, snapshots, build, test, run, package and invalid inputs";
+const failure = "FAILED at stage ";
+
+fn assert(ok, stage) {
+  if eq(ok, 0) {
+    drop io.print(2, failure);
+    drop sys.decimal(stage);
+    drop io.line(2, io.empty);
+    host.exit(1);
+  }
+  return 0;
+}
+fn write(path, data) { return files.publish(path, data, sys.length(data), 384, 0); }
+
+fn invoke(command, arg, expected, text, stage) {
+  memory args 32;
+  memory status 8;
+  memory data 8193;
+  store64(cli, args);
+  store64(command, add(args, 8));
+  store64(arg, add(args, 16));
+  store64(0, add(args, 24));
+  let pid = process.fork();
+  drop assert(eq(sys.error(pid), 0), stage);
+  if eq(pid, 0) {
+    drop platform.remove(capture);
+    let fd = platform.create(capture, 384);
+    if sys.error(fd) { host.exit(125); }
+    if sys.error(sys.call(90, fd, 1, 0, 0, 0, 0)) { host.exit(125); }
+    drop sys.call(59, cli, args, load64(add(host.startup(), 16)), 0, 0, 0);
+    host.exit(126);
+  }
+  let child = sub(0, 4);
+  while eq(child, sub(0, 4)) { child = sys.call(7, pid, status, 0, 0, 0, 0); }
+  drop assert(eq(child, pid), stage);
+  drop assert(eq(sys.status(load32(status)), expected), stage);
+  if text {
+    let n = files.read(capture, data, 8192);
+    store8(0, add(data, n));
+    drop assert(io.equal(data, text), stage);
+  }
+  return 0;
+}
+
+fn affected(expected, stage) {
+  return invoke(command_affected, 0, 0, expected, stage);
+}
+fn reject(data, stage) {
+  drop write(fixture, data);
+  return invoke(command_build, 0, 2, io.empty, stage);
+}
+fn setup() {
+  memory compiler 327680;
+  memory path 1024;
+  memory serial 32;
+  let size = files.read(os.compiler(), compiler, 327680);
+  let digits = span.decimal(add(serial, 31), platform.pid());
+  drop io.join(path, prefix, digits);
+  drop assert(eq(os.mkdir(path), 0), 1);
+  drop assert(eq(sys.call(12, path, 0, 0, 0, 0, 0), 0), 2);
+  drop io.folder(toolchain);
+  drop io.folder(release);
+  drop io.folder(dist);
+  drop files.publish(os.compiler(), compiler, size, 448, 0);
+  drop io.folder(a); drop io.folder(b); drop io.folder(c);
+  drop write(producer, binding);
+  drop write(consumer, binding);
+  drop write(solo, isolated);
+  drop write(source_a, pass);
+  drop write(source_b, pass);
+  drop write(source_c, zero);
+  drop write(shared, shared_source);
+  return write(fixture, top);
+}
+fn main() {
+  memory hash 32;
+  memory repeat 32;
+  drop setup();
+  drop affected(all_names, 3);
+  drop invoke(command_build, name, 0, io.empty, 4);
+  drop assert(eq(os.kind(built), 0), 5);
+  drop affected(pair, 6);
+  drop invoke(command_test, flag, 0, io.empty, 7);
+  drop affected(io.empty, 8);
+  drop write(source_a, alter);
+  drop affected(pair, 9);
+  drop invoke(command_build, flag, 0, io.empty, 10);
+  drop affected(io.empty, 11);
+  drop write(shared, updated);
+  drop affected(pair, 12);
+  drop invoke(command_test, 0, 0, io.empty, 13);
+  drop write(output, invalid);
+  drop affected(one, 14);
+  drop invoke(command_package, name, 0, io.empty, 15);
+  drop io.hash_file(artifact, hash);
+  drop invoke(command_package, name, 0, io.empty, 16);
+  drop io.hash_file(artifact, repeat);
+  drop assert(io.same(hash, repeat, 32), 17);
+  drop write(source_c, fail);
+  drop invoke(command_test, flag, 17, io.empty, 18);
+  drop invoke(command_run, name, 17, io.empty, 19);
+  drop invoke(command_test, flag, 17, io.empty, 20);
+  drop write(source_c, invalid);
+  drop invoke(command_build, flag, 2, io.empty, 21);
+  drop affected(one, 22);
+  drop invoke(command_run, absent, 2, io.empty, 23);
+  drop reject(cycle, 24);
+  drop reject(duplicate, 25);
+  drop reject(unknown, 26);
+  drop reject(escape, 27);
+  drop reject(future, 28);
+  drop write(os.compiler(), invalid);
+  drop invoke(command_version, 0, 2, io.empty, 29);
+  return io.line(1, passed);
+}

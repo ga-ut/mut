@@ -1,0 +1,70 @@
+# Deterministic POSIX ustar. Every member is a regular file with a
+# bounded ASCII name. uid, gid and mtime are zero. Never walk the tree.
+const extension = ".tar";
+const contents = ".app/Contents/";
+const executable_dir = "MacOS/";
+const magic = "ustar";
+const bad_name = "archive member too long: ";
+const packed = "package ";
+
+fn octal(field, count, value) {
+  while count {
+    count = sub(count, 1);
+    store8(add(48, bitand(value, 7)), add(field, count));
+    value = shr(value, 3);
+  }
+  return 0;
+}
+fn member(out, name, path, limit, mode) {
+  let n = sys.length(name);
+  if lt(99, n) { drop io.fail(bad_name, name); }
+  let body = add(out, 512);
+  let size = files.read(path, body, limit);
+  let blocks = bitand(add(size, 511), sub(0, 512));
+  let i = size;
+  while lt(i, blocks) { store8(0, add(body, i)); i = add(i, 1); }
+  i = 0;
+  while lt(i, 512) { store64(0, add(out, i)); i = add(i, 8); }
+  drop sys.copy(out, name, n);
+  drop octal(add(out, 100), 7, mode);
+  drop octal(add(out, 108), 7, 0);
+  drop octal(add(out, 116), 7, 0);
+  drop octal(add(out, 124), 11, size);
+  drop octal(add(out, 136), 11, 0);
+  store32(0x20202020, add(out, 148));
+  store32(0x20202020, add(out, 152));
+  store8(48, add(out, 156));
+  drop sys.copy(add(out, 257), magic, 5);
+  store8(48, add(out, 263));
+  store8(48, add(out, 264));
+  let sum = 0;
+  i = 0;
+  while lt(i, 512) { sum = add(sum, load8(add(out, i))); i = add(i, 1); }
+  drop octal(add(out, 148), 6, sum);
+  store8(0, add(out, 154));
+  return add(body, blocks);
+}
+fn write(p, binary) {
+  # 327680 + 16384 bytes, two headers and two terminal blocks.
+  memory data 346112;
+  memory path 1024;
+  memory name 1024;
+  memory prefix 1024;
+  memory temp 1024;
+  let id = load64(p);
+  let executable = load64(add(p, config.executable));
+  let end = data;
+  if executable {
+    drop io.join(prefix, id, contents);
+    drop inputs.resolve(path, load64(add(p, config.dir)), inputs.plist);
+    end = member(end, io.join(name, prefix, inputs.plist), path, 16384, 420);
+    drop io.join(temp, prefix, executable_dir);
+    drop io.join(name, temp, executable);
+  } else { drop io.join(name, id, io.empty); }
+  end = member(end, name, binary, io.capacity, 493);
+  let i = 0;
+  while lt(i, 1024) { store64(0, add(end, i)); i = add(i, 8); }
+  drop io.join(path, io.join(temp, io.packages, id), extension);
+  drop files.publish(path, data, add(sub(end, data), 1024), 384, 0);
+  return plan.stage(packed, path);
+}
