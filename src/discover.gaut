@@ -1,0 +1,164 @@
+const work = "work";
+const modules = "node_modules";
+const root = "root";
+const legacy = "gaut.workspace";
+const migrate = "migrate to # mut options and remove ";
+const limit = "discovery limit reached at ";
+const none = "no gaut.project in ";
+const ambiguous = "ambiguous name, use a path: ";
+const unmatched = "no match for: ";
+const read_error = "cannot read directory: ";
+
+# Store directory strings in one queue. Project rows borrow these paths.
+# From a common parent, limit the walk to explicitly named, independent
+# toolchain roots. Never inspect unrelated sibling repositories in this mode.
+fn roots(queue, query, n) {
+  memory path 1024;
+  let tail = queue;
+  let i = 0;
+  while lt(i, n) {
+    let q = add(query, mul(i, 1024));
+    if os.kind(io.child(path, q, os.compiler())) {
+      tail = sys.copy(tail, q, add(sys.length(q), 1));
+    } else { tail = queue; i = n; }
+    i = add(i, 1);
+  }
+  if eq(tail, queue) { tail = sys.copy(queue, io.dot, 2); }
+  return tail;
+}
+fn walk(table, queue, query, npaths) {
+  memory data 32768;
+  memory path 1024;
+  let count = 0;
+  let current = queue;
+  let tail = roots(queue, query, npaths);
+  let offset = 19;
+  if os.mac() { offset = 21; }
+  while lt(current, tail) {
+    if os.kind(io.child(path, current, legacy)) { drop io.fail(migrate, path); }
+    drop io.child(path, current, inputs.manifest);
+    if os.kind(path) {
+      if eq(io.regular(path), 0) { drop io.fail(io.bad_file, path); }
+      if eq(count, 64) { drop io.fail(limit, path); }
+      let i = count;
+      let moving = 1;
+      while bitand(moving, lt(0, i)) {
+        let prev = config.folder(config.entry(table, sub(i, 1)));
+        if io.equal(current, prev) { drop io.fail(ambiguous, current); }
+        moving = io.before(current, prev);
+        if moving {
+          store64(prev, add(config.entry(table, i), config.dir));
+          i = sub(i, 1);
+        }
+      }
+      store64(current, add(config.entry(table, i), config.dir));
+      count = add(count, 1);
+    }
+    tail = children(current, queue, tail, data, path, offset);
+    current = add(current, add(sys.length(current), 1));
+  }
+  if eq(count, 0) { drop io.fail(none, io.dot); }
+  return count;
+}
+fn name(p) {
+  let value = io.leaf(config.folder(p));
+  if io.equal(value, io.dot) { value = root; }
+  return value;
+}
+fn matches(table, count, value) {
+  let i = 0;
+  let hit = 0;
+  while lt(i, count) {
+    let p = config.entry(table, i);
+    if io.equal(name(p), value) {
+      if hit { hit = 1; }
+      else { hit = p; }
+    }
+    i = add(i, 1);
+  }
+  return hit;
+}
+fn identify(table, count, p) {
+  memory hash 32;
+  let id = name(p);
+  if bitor(eq(load8(id), 64), eq(1, matches(table, count, id))) {
+    let path = config.folder(p);
+    drop sha256.digest(path, sys.length(path), hash);
+    id = add(p, config.key);
+    store8(64, id);
+    drop io.hex(hash, add(id, 1));
+  }
+  store64(id, p);
+  return 0;
+}
+fn children(current, queue, tail, data, path, offset) {
+  let fd = platform.open(current);
+  if sys.error(fd) { drop io.fail(read_error, current); }
+  let n = os.entries(fd, data, 32768);
+  while n {
+    if sys.error(n) { drop io.fail(read_error, current); }
+    let pos = 0;
+    while lt(pos, n) {
+      let record = add(data, pos);
+      if lt(sub(n, pos), add(offset, 1)) { drop io.fail(read_error, current); }
+      let size = bitand(load32(add(record, 16)), 65535);
+      if bitor(lt(size, add(offset, 1)), lt(sub(n, pos), size)) { drop io.fail(read_error, current); }
+      let filename = add(record, offset);
+      let kind = load8(sub(filename, 1));
+      if bitand(bitor(eq(kind, 0), eq(kind, 4)), eq(eq(load8(filename), 46), 0)) {
+        if eq(bitor(io.equal(filename, work), io.equal(filename, modules)), 0) {
+          if eq(os.kind(io.child(path, current, filename)), 0x4000) {
+            let bytes = add(sys.length(path), 1);
+            if lt(1048576, add(sub(tail, queue), bytes)) { drop io.fail(limit, path); }
+            tail = sys.copy(tail, path, bytes);
+          }
+        }
+      }
+      pos = add(pos, size);
+    }
+    n = os.entries(fd, data, 32768);
+  }
+  drop platform.close(fd);
+  return tail;
+}
+
+# Paths take precedence over shorthand. A bare, unique leaf is convenient
+# for run and package, including deeply nested programs.
+fn selector(table, count, q) {
+  if eq(os.kind(q), 0) {
+    let hit = matches(table, count, q);
+    if eq(hit, 1) { drop io.fail(ambiguous, q); }
+    if eq(hit, 0) { drop io.fail(unmatched, q); }
+    drop io.join(q, config.folder(hit), io.empty);
+  }
+  return 0;
+}
+fn choose(table, count, query, n, starting) {
+  let i = 0;
+  while lt(i, n) {
+    drop selector(table, count, add(query, mul(i, 1024)));
+    i = add(i, 1);
+  }
+  i = 0;
+  while lt(i, count) {
+    let p = config.entry(table, i);
+    drop identify(table, count, p);
+    if starting {
+      if io.equal(config.folder(p), query) {
+        store64(1, add(p, config.selected));
+        store64(1, add(query, 984));
+      }
+    } else {
+      if n { drop inputs.scan(p, query, n, 0, 0); }
+      else { store64(1, add(p, config.selected)); }
+    }
+    i = add(i, 1);
+  }
+  i = 0;
+  while lt(i, n) {
+    let q = add(query, mul(i, 1024));
+    if eq(load64(add(q, 984)), 0) { drop io.fail(unmatched, q); }
+    i = add(i, 1);
+  }
+  return 0;
+}

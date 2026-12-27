@@ -14,6 +14,7 @@ platform = .toolchain/gaut-0.6.0/gaut/adapters/linux/native.gaut
 os = src/platform.gaut
 io = src/io.gaut
 config = src/config.gaut
+discover = src/discover.gaut
 inputs = src/inputs.gaut
 plan = src/plan.gaut
 archive = src/package.gaut

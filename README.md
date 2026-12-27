@@ -1,8 +1,8 @@
 # 뭇 · mut
 
-A monorepo tool for [Gaut 0.6](https://github.com/ga-ut/lang/releases/tag/v0.6.0), written in Gaut. Build, test, run and package native programs together. See which projects need rebuilding after a shared source changes.
+Build several [Gaut 0.6](https://github.com/ga-ut/lang/releases/tag/v0.6.0) programs with one command. **뭇** means “many” in Korean.
 
-**뭇** means “many” in Korean. 뭇 프로젝트를 한곳에서 관리합니다.
+Put ordinary `gaut.project` programs together. Run `mut` to see what needs doing. The active source bindings in each manifest tell mut which programs share a file. There is no project registry, build graph to maintain, daemon or Git requirement. The CLI is written in Gaut.
 
 ## Try the example on Apple Silicon
 
@@ -27,78 +27,78 @@ mkdir -p .toolchain work
 ```sh
 export PATH="$PWD/work:$PATH"
 mut version
-mut graph second
-mut affected
-mut build --affected
-mut test --affected
+mut
+mut graph examples/shared/value.gaut
+mut test examples
 mut run independent 'one argument'
 mut package first
 tar tf .gaut-work/packages/first.tar
 ```
 
-The example contains three programs. After the first build, `mut affected` prints nothing. Edit [value.gaut](examples/shared/value.gaut) and run it again. It lists `first` and `second`, leaving `independent` alone. Restore the original contents and both are clean again. No commit is required.
+The [first](examples/first/gaut.project) and [second](examples/second/gaut.project) examples both use [value.gaut](examples/shared/value.gaut). Add a comment to that file, then run `mut test examples/shared/`. Only those two programs rebuild and test. Run it again with no changes and nothing runs. Editing only `examples/first/main.gaut` affects just first.
 
-## Use in another repository
+## Use it on your own programs
 
-Keep the executable on PATH. Place the same verified Gaut distribution under `.toolchain/gaut-0.6.0` **in the new workspace**. Add `/.toolchain/` and `/.gaut-work/` to its Git ignore file. Each project keeps its normal `gaut.project`. Put one [gaut.workspace](gaut.workspace) at the repository root and run mut there.
+Put the verified distribution under `.toolchain/gaut-0.6.0` in the project tree. Ignore `/.toolchain/` and `/.gaut-work/` in Git. Run mut from a trusted common parent. No special directory layout is required.
 
-```text
-gaut 0.6.0
+```ini
+[modules]
+shared = ../shared/value.gaut
+app = main.gaut
 
-project second examples/second
-needs first
-test check
-
-project first examples/first
-test check
-
-project independent examples/independent
-test check
+# mut test check
 ```
 
-| Directive | Meaning |
+The last line is optional. Gaut ignores these comments, so direct builds still work. Write each directive on its own line, starting with `# mut ` and using a single space inside that prefix. Options apply to the entire program.
+
+| Option | Meaning |
 |---|---|
-| `gaut 0.6.0` | Required first non-comment line. Only this version is supported. |
-| `project ID DIRECTORY` | Declare a native project using a directory relative to the root. IDs contain lowercase ASCII letters, digits, internal hyphens or underscores, up to 32 characters. |
-| `needs ID ...` | Optional build prerequisites, separated by spaces. Forward references work. Cycles and unknown names fail before compilation. |
-| `test ARG` | Run the program with one literal argument. Use `test -` for no arguments. Omitting this directive skips execution and prints a notice during testing. |
-| `input PATH` | Include an extra project-relative file, such as a test fixture, in change detection. Repeat up to 20 times. |
-| `bundle EXECUTABLE` | macOS only. Package the executable with the project's Info.plist. Use its CFBundleExecutable name. Uppercase letters are allowed here. |
+| `# mut test check` | Test by launching the executable with one literal argument. Use `# mut test -` for no arguments. Omit to skip execution. |
+| `# mut input fixtures/sample.txt` | Include a project-relative file in the test fingerprint. Repeat up to 20 times. The test is responsible for reading its data. |
+| `# mut bundle MyApp` | Package a macOS app using the adjacent Info.plist and its CFBundleExecutable name. |
 
-Options belong to the preceding project. Use one directive per line. Blank lines and lines starting with `#` are ignored. Paths may contain spaces. Source bindings, including active platform adapters and macOS imports, come from the existing Gaut manifests. A shared source needs no extra declaration. A `needs` edge sets ordering and propagates changes, without adding modules to the compiler.
+### Select by path
 
-## Commands
+- No paths selects the whole visible tree. Hidden entries, `work`, `node_modules` and symlink directories are skipped during discovery.
+- A file selects its consumers. A directory selects programs under it and consumers of inputs under it. Matching uses normalized path components, with the spelling from the manifest. Multiple paths form a union. A miss fails before building.
+- A unique program folder name works as shorthand when no such path exists in the current directory. Use the exact relative path to disambiguate. `mut run` always targets one program directory. Use `mut run .` for the root program.
+- To select independent repositories from their parent, use e.g. `mut build editor/ viewer/`. When every argument names a directory containing its own pinned compiler, only those trees are walked. Use disjoint roots. Otherwise mut searches from the working directory so it can find other consumers. Each program uses the nearest pinned distribution up to that directory.
+- The current directory is the boundary for relative paths, outputs and child processes. Changing the working directory creates a separate build cache. The CLI never consults Git history.
+
+### Commands
 
 | Command | Behavior |
 |---|---|
-| `mut build [ID]` | Build all projects or the named project and its prerequisites in dependency order. |
-| `mut test [ID]` | Build and run configured tests in the same order. Stop at the first failure. |
-| `mut run ID [ARG ...]` | Build the selected closure and run just ID. Arguments go directly to the program. stdout and exit status are passed through. |
-| `mut graph [ID]` | Print project names, normalized input paths and explicit build edges. |
-| `mut affected [ID]` | Compare source and executable contents against the last successful local build. Print one affected ID per line. |
-| `mut build --affected` | Rebuild only affected projects. |
-| `mut test --affected` | Include projects that have been built but have not passed their configured tests for the current inputs. |
-| `mut package [ID]` | Rebuild and write one deterministic ustar archive per selected product. Run tests separately before distributing. |
-| `mut version` | Verify the native compiler binary against the pinned release SHA-256. `mut --version` prints the CLI version alone. |
+| `mut` or `mut status [PATH ...]` | Show each path with its next step, `build`, `test` or `ready`. Ready includes programs without tests. |
+| `mut build [PATH ...]` | Compile stale or missing executables. |
+| `mut test [PATH ...]` | Build as needed and run pending tests. Stop at the first failure. |
+| `mut build --all`, `mut test --all` | Force a rebuild and, for test, rerun checks. Paths can follow the flag. Use for tests depending on external state. |
+| `mut run PROGRAM [ARG ...]` | Build if needed and run, passing through arguments, stdout and exit status. |
+| `mut package [PATH ...]` | Build if needed and always write a deterministic ustar archive. Test separately before distributing. |
+| `mut graph [PATH ...]` | Show normalized manifests, active inputs, test files and bundle metadata. |
+| `mut affected [PATH ...]` | List only paths that need compilation, one per line. |
+| `mut version` | Check the current directory's compiler SHA-256. `mut --version` only prints the CLI version. |
 
-Executables are in `.gaut-work/bin/`. Archives in `.gaut-work/packages/` contain either one executable or a minimal `ID.app` with Info.plist and Contents/MacOS/EXECUTABLE. Packaging does not sign, notarize, upload or publish anything.
+Executables are under `.gaut-work/bin/`, archives under `.gaut-work/packages/`. The output key is the folder name or `root` for the current directory. Duplicate names and names starting with @ use @ followed by a path digest. A tar contains one executable or a minimal `NAME.app`. Packaging does not sign, notarize, publish or upload anything.
 
-## Change detection and limits
+### Migrating from 0.1
 
-The CLI hashes the active files, project manifest, configuration, compiler identity and prerequisite fingerprints using Gaut's SHA-256 module. Separate local receipts in `.gaut-work/built/` and `.gaut-work/tested/` include the output hash. Missing files that are required as inputs are errors. Missing or modified outputs, failed retries and absent receipts require another build. A newly cloned workspace starts cold. Tests depending on external state should use a full `mut test`.
+Move `test`, `input` and `bundle` lines to the matching manifest with the `# mut ` prefix. Remove `gaut.workspace` and drop `--affected`. Use paths in scripts that previously parsed project IDs. Builds now run in path order. Shared files need only their ordinary Gaut bindings. If a build actually consumes generated output, produce it explicitly before invoking mut. The old `needs` ordering directive is unsupported. Discovery stops at an old workspace file to avoid silently dropping its checks.
 
-Use trusted workspaces. Building runs the pinned compiler. Running or testing executes project code with your own permissions. The CLI does not sandbox programs. Keep one writer per output directory. Use separate checkouts or exports for concurrent builds.
+### Invalidation and limits
 
-Up to 64 projects, 16 KiB per manifest, 960-byte combined paths, 320 KiB per hashed file, 16 KiB per Info.plist and 254 forwarded arguments. Inputs must stay inside the workspace with no symlink components. Project sources also follow the compiler's own limits. macOS arm64 is runtime-tested. Linux arm64 is cross-built only. To build on Linux use the release's `dist/gaut-linux` compiler.
+Mut fingerprints the selected module names, order, paths, contents and pinned compiler identity. Build and test receipts also verify the actual executable. Test arguments and extra files affect only tests. Info.plist is read when packaging. A failed test stays pending without forcing a successful build to run again. Use one writer per output tree. Tests and programs run with your permissions.
+
+Limits include 64 programs and 64 selectors, a 1 MiB directory queue, 16 KiB manifests and Info.plist, 960-byte combined paths, 320 KiB per hashed file, 99-byte tar member names and 254 forwarded arguments. Paths must stay inside the working directory without symlink components. Gaut compiler limits also apply. macOS arm64 is runtime-tested. The Linux arm64 CLI is cross-built only.
 
 ## Development
 
-With the CLI built at `work/mut`, run the integration suite on Apple Silicon.
+With `work/mut` built, run the native integration suite on Apple Silicon.
 
 ```sh
 .toolchain/gaut-0.6.0/dist/gaut run tests
 ```
 
-The suite creates a fresh disposable workspace under `work/`. It intentionally exercises errors, including bad source, failed tests, cycles and an invalid compiler copy. Look for the final PASS and exit status 0.
+The suite creates a disposable tree under `work/`. Expected failures include bad source, an invalid compiler, an old workspace, invalid directives and a failing test. Look for the final PASS and exit status 0.
 
 [MIT license](LICENSE). The separately downloaded Gaut distribution includes its own license.

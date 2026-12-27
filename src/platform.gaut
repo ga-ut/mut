@@ -41,3 +41,14 @@ fn executable(path) {
   else { result = sys.call(48, sub(0, 100), path, 1, 0, 0, 0); }
   return eq(result, 0);
 }
+
+# Both 64-bit directory ABIs store record length at byte 16.
+fn entries(fd, data, size) {
+  memory base 8;
+  let n = sub(0, 4);
+  while eq(n, sub(0, 4)) {
+    if mac() { n = sys.call(344, fd, data, size, base, 0, 0); }
+    else { n = sys.call(61, fd, data, size, 0, 0, 0); }
+  }
+  return n;
+}

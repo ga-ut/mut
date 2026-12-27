@@ -1,5 +1,5 @@
 # Deterministic POSIX ustar. Every member is a regular file with a
-# bounded ASCII name. uid, gid and mtime are zero. Never walk the tree.
+# bounded name. uid, gid and mtime are zero. Never walk the tree.
 const extension = ".tar";
 const contents = ".app/Contents/";
 const executable_dir = "MacOS/";
@@ -51,12 +51,14 @@ fn write(p, binary) {
   memory name 1024;
   memory prefix 1024;
   memory temp 1024;
-  let id = load64(p);
+  let id = discover.name(p);
   let executable = load64(add(p, config.executable));
   let end = data;
   if executable {
     drop io.join(prefix, id, contents);
     drop inputs.resolve(path, load64(add(p, config.dir)), inputs.plist);
+    if eq(os.mac(), 0) { drop io.fail(inputs.bundle_error, id); }
+    if eq(io.regular(path), 0) { drop io.fail(io.bad_file, path); }
     end = member(end, io.join(name, prefix, inputs.plist), path, 16384, 420);
     drop io.join(temp, prefix, executable_dir);
     drop io.join(name, temp, executable);
@@ -64,7 +66,7 @@ fn write(p, binary) {
   end = member(end, name, binary, io.capacity, 493);
   let i = 0;
   while lt(i, 1024) { store64(0, add(end, i)); i = add(i, 8); }
-  drop io.join(path, io.join(temp, io.packages, id), extension);
+  drop io.join(path, io.child(temp, io.packages, load64(p)), extension);
   drop files.publish(path, data, add(sub(end, data), 1024), 384, 0);
   return plan.stage(packed, path);
 }
